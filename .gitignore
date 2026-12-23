@@ -1,0 +1,11 @@
+# Student and parent data: never upload
+data/
+*.db
+*.db-*
+*.csv
+!sample-grades.csv
+
+# Computer clutter
+.DS_Store
+__pycache__/
+.claude/settings.local.json

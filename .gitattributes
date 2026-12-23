@@ -1,0 +1,4 @@
+# Keep the launchers working on both Windows and Mac
+* text=auto
+*.bat text eol=crlf
+*.command text eol=lf
