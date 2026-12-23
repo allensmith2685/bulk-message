@@ -274,9 +274,9 @@ class AppTest(unittest.TestCase):
 
     # --- gradebook exports: letters, assignments, notes, sections ---
     def export(self, quarter=2, rows=None, extra="", **kw):
-        head = f"Student,ID,Section,Quiz 1 (1001),Test: Big (1002),Essay (1003){extra},Quizzes Final Score (Quarter {quarter}),Current Score (Quarter {quarter}),Final Score (Quarter {quarter}),Unposted Final Score (Quarter {quarter}),Current Grade (Quarter {quarter}),Final Grade (Quarter {quarter})"
+        head = f"Student,ID,Section,Quiz 1 (1001),Test: Big (1002),Essay (1003){extra},Quizzes Current Score (Quarter {quarter}),Final Score (Quarter {quarter}),Current Score (Quarter {quarter}),Unposted Current Score (Quarter {quarter}),Final Grade (Quarter {quarter}),Current Grade (Quarter {quarter})"
         ro = ",(read only)" * 6
-        rows = rows or ['"Test, Ann",1,S1,4.00,30.00,,1,99,78.40,2,A,C+', '"Test, Bob",2,S1,10.00,40.00,EX,1,99,85.00,2,A,B', '"Test, Cy",3,S2,8.00,,20.00,1,99,50.00,2,A,F']
+        rows = rows or ['"Test, Ann",1,S1,4.00,30.00,,1,99,78.40,2,A,C+', '"Test, Bob",2,S1,10.00,40.00,EX,1,99,85.00,2,A,B', '"Test, Cy",3,S2,8.00,0,20.00,1,99,50.00,2,A,F']
         return self.csv("\n".join([head, "    Points Possible,,,10.00,40.00,20.00" + ro] + rows) + "\n", **kw)
 
     def one(self, name="Ann Test"):
@@ -288,7 +288,7 @@ class AppTest(unittest.TestCase):
         self.export(expect=400)
         self.export(sections=["S1"])
         self.assertEqual(sorted(self.students()), ["Ann Test", "Bob Test"])
-        self.assertEqual(self.one()["body"], "Your child Ann Test has a C+ (78.4%) in Period 3 - Algebra.\n\nQuiz 1 is currently at 40%\nTest: Big is currently at 75%\nEssay is currently at 0%".replace("78.4%", "78.40%"))
+        self.assertEqual(self.one()["body"], "Your child Ann Test has a C+ (78.4%) in Period 3 - Algebra.\n\nQuiz 1 is currently at 40%\nTest: Big is currently at 75%".replace("78.4%", "78.40%"))
         self.assertEqual(self.one("Bob Test")["note_text"], "")  # excused work isn't a zero
         r = self.export(quarter=3, commit=False)  # next quarter: same columns, same section, no questions
         self.assertEqual((r["reused"], r["error"], len(r["students"])), (True, None, 2))
@@ -300,38 +300,53 @@ class AppTest(unittest.TestCase):
         self.by_hand("Al Moss Jr", "5"); self.by_hand("Cher", "6")
         self.assertEqual(list(self.students()), ["Bo Adams", "Zoe adams", "Cher", "Al Moss Jr", "Mo Van Dyke", "Amy Zed"])
 
+    def test_sections_are_asked_only_on_the_first_upload(self):
+        self.assertTrue(self.export(commit=False)["ask_sections"])
+        self.assertTrue(self.export(commit=False, sections=["S1"])["ask_sections"])  # still choosing
+        self.export(sections=["S1"])
+        r = self.export(quarter=3, commit=False)
+        self.assertEqual((r["ask_sections"], r["error"], len(r["students"])), (False, None, 2))
+        self.export(); self.assertEqual(sorted(self.students()), ["Ann Test", "Bob Test"])
+        other = ['"Test, Ann",1,S8,4.00,30.00,,1,99,78.40,2,A,C+', '"Test, Bob",2,S9,10.00,40.00,EX,1,99,85.00,2,A,B']
+        self.assertTrue(self.export(rows=other, commit=False)["ask_sections"])  # none of hers are in this file
+
     def test_one_section_is_picked_automatically(self):
         self.export(rows=['"Test, Ann",1,S1,4.00,30.00,,1,99,78.40,2,A,C+'])
         self.assertEqual(list(self.students()), ["Ann Test"])
 
-    def test_cutoffs_and_hidden_assignments(self):
+    def test_cutoffs(self):
         self.export(sections=["S1", "S2"]); a = self.one()["id"]
-        self.assertEqual(self.one("Cy Test")["low"], ["Test: Big is currently at 0%"])  # exactly 80% is not below 80%
+        self.assertEqual(self.one("Cy Test")["low"], ["Test: Big is currently at 0%"])  # a typed 0 counts; exactly 80% is not below 80%
+        self.assertEqual(self.one()["low"], ["Quiz 1 is currently at 40%", "Test: Big is currently at 75%"])  # the blank essay isn't graded yet
         self.api("POST", f"/api/classes/{self.cls}/cutoff", {"cutoff": "50"})
-        self.assertEqual(len(self.one()["low"]), 2)
+        self.assertEqual(len(self.one()["low"]), 1)
         self.api("POST", f"/api/students/{a}/cutoff", {"cutoff": "90%"})
         self.api("POST", f"/api/classes/{self.cls}/cutoff", {"cutoff": "0"})
-        self.assertEqual((len(self.one()["low"]), len(self.one("Cy Test")["low"])), (3, 0))
-        essay = [x for x in self.api("GET", f"/api/classes/{self.cls}")["assignments"] if x["name"] == "Essay"][0]
-        self.assertEqual(essay["blank"], 1)
-        self.api("POST", f"/api/assignments/{essay['id']}", {"show": False})
-        self.assertEqual(len(self.one()["low"]), 2)
-        self.assertTrue(any("Essay" in w for w in self.export(commit=False)["warnings"]))
-        self.export()  # her own percent and the hidden assignment both survive a new CSV
+        self.assertEqual((len(self.one()["low"]), len(self.one("Cy Test")["low"])), (2, 0))
+        self.export()  # her own percent survives a new CSV
         self.assertEqual((self.one()["low_cut"], len(self.one()["low"])), ("90", 2))
         self.api("POST", f"/api/students/{a}/cutoff", {"cutoff": ""})
         self.assertEqual(self.one()["low"], [])
         for bad in ("", "abc", "101", "-1", "nan"):
             self.api("POST", f"/api/classes/{self.cls}/cutoff", {"cutoff": bad}, 400)
 
+    def test_older_classes_switch_to_current_score(self):
+        self.export(sections=["S1"])
+        with db.connect() as con:
+            con.execute("""UPDATE classes SET csv_format='{"name": "Student", "id": "ID", "grade": "Final Score (Quarter 2)"}'""")
+            con.execute("PRAGMA user_version=0")
+        db.init()
+        r = self.export(commit=False)
+        self.assertEqual((r["headers"][r["mapping"]["grade"]], r["headers"][r["mapping"]["letter"]]), ("Current Score (Quarter 2)", "Current Grade (Quarter 2)"))
+
     def test_notes_box(self):
         self.export(sections=["S1"]); a = self.one()["id"]
         save = lambda text: self.api("POST", f"/api/students/{a}/notes", {"text": text})
         save(self.one()["note_text"] + "\n\nForgot binder.\n\nQuiz 1 is currently at 99%")
-        self.assertEqual((len(self.one()["low"]), self.one()["notes"]), (3, "Forgot binder.\n\nQuiz 1 is currently at 99%"))
-        self.assertTrue(self.one()["body"].endswith("at 0%\n\nForgot binder.\n\nQuiz 1 is currently at 99%"))
-        save("Quiz 1 is currently at 40%\n\nEssay is late")  # one line kept, one deleted, one reworded
-        self.assertEqual(self.one()["note_text"], "Quiz 1 is currently at 40%\n\nEssay is late")
+        self.assertEqual((len(self.one()["low"]), self.one()["notes"]), (2, "Forgot binder.\n\nQuiz 1 is currently at 99%"))
+        self.assertTrue(self.one()["body"].endswith("at 75%\n\nForgot binder.\n\nQuiz 1 is currently at 99%"))
+        save("Quiz 1 is currently at 40%\n\nBig test is late")  # one line kept, one deleted, one reworded
+        self.assertEqual(self.one()["note_text"], "Quiz 1 is currently at 40%\n\nBig test is late")
         self.api("POST", f"/api/classes/{self.cls}/cutoff", {"cutoff": "95"})
         self.assertEqual(len(self.one()["low"]), 1)
         save("Quiz 1 is currently at 40%\nTest: Big is currently at 75%")
@@ -350,7 +365,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.export(commit=False)["clears"], {"custom": 1, "notes": 1, "edited": 1})
         self.export()
         s = self.one()
-        self.assertEqual((s["edited"], s["notes"], len(s["low"]), self.phones("Ann Test")), (None, "", 3, [A]))
+        self.assertEqual((s["edited"], s["notes"], len(s["low"]), self.phones("Ann Test")), (None, "", 2, [A]))
         self.assertEqual(self.api("GET", f"/api/classes/{self.cls}")["custom"], "")
         self.api("POST", f"/api/students/{a}/text", {"text": "x"}); self.api("POST", f"/api/students/{a}/text", {"text": ""})
         self.assertIsNone(self.one()["edited"])
@@ -393,6 +408,16 @@ class AppTest(unittest.TestCase):
         self.gateway()
         self.assertNotIn("password", self.api("GET", "/api/home")["settings"])
         self.api("POST", "/api/settings", {"mode": "gateway", "address": "8.8.8.8:80", "username": "u"}, 400)
+
+    def test_backup_opens_and_leaves_out_the_password(self):
+        self.gateway(password="hunter2-secret"); self.load()
+        con = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+        con.request("GET", "/api/backup"); r = con.getresponse(); raw = r.read(); con.close()
+        self.assertIn("attachment", r.getheader("Content-Disposition")); self.assertNotIn(b"hunter2-secret", raw)
+        db.PATH = os.path.join(self.dir.name, "data", "restored.db")
+        with open(db.PATH, "wb") as f:
+            f.write(raw)
+        db.init(); self.assertEqual((sorted(self.students()), self.phones("Ann")), (["Ann", "Bob", "Cy"], [A]))
 
     def test_delete_class(self):
         self.load(); self.send()

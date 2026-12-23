@@ -1,7 +1,7 @@
 "use strict";
 (() => {
 const $ = id => document.getElementById(id);
-const st = { home: null, cls: null, plan: null, parents: [], imp: null, batch: null, countdown: null, skip: true, kind: "grade", sel: 0, wrong: {}, phoneNote: "" };
+const st = { home: null, cls: null, plan: null, parents: [], imp: null, batch: null, countdown: null, skip: true, kind: "grade", sel: 0, modal: null, wrong: {}, phoneNote: "" };
 let drawing = false, pointerDown = false, polling = 0, saving = Promise.resolve(), noticeTimer;
 
 // Build an element. Text always goes in as text, so names from a CSV can't act as code.
@@ -33,7 +33,8 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const checked = () => st.cls.students.filter(s => s.checked && s.active).map(s => s.id);
 function notice(text, ...buttons) {
   clearTimeout(noticeTimer);
-  $("notice").replaceChildren(...(text ? [h("span", {}, text), ...buttons] : []));
+  $(st.modal ? "notice" : "modalnotice").replaceChildren();
+  $(st.modal ? "modalnotice" : "notice").replaceChildren(...(text ? [h("span", {}, text), ...buttons] : []));
   if (text && !buttons.length) noticeTimer = setTimeout(() => notice(""), 9000);
 }
 
@@ -66,7 +67,14 @@ function field(key, value, props, save) {
   return el;
 }
 // Text areas are as tall as their text, up to the limit set in the stylesheet.
-function fit(list) { list = [...list]; list.forEach(e => e.style.height = "auto"); const tall = list.map(e => e.scrollHeight + 2); list.forEach((e, i) => e.style.height = `${tall[i]}px`); }
+function fit(list) { list = [...list]; list.forEach(e => e.style.height = "auto"); const tall = list.map(e => e.scrollHeight + 2); list.forEach((e, i) => { e.style.height = `${tall[i]}px`; e.classList.toggle("more", tall[i] > 66); }); }
+// Notes in the table show three lines until she clicks in. They close only after the mouse is released, so nothing moves mid-click.
+addEventListener("focusin", e => { if (e.target.closest(".notes")) e.target.classList.add("open"); });
+addEventListener("focusout", async e => {
+  if (!e.target.closest(".notes")) return;
+  while (pointerDown) await new Promise(r => setTimeout(r, 15));
+  if (document.activeElement !== e.target) { e.target.classList.remove("open"); e.target.scrollTop = 0; }
+});
 addEventListener("input", e => { if (e.target.tagName === "TEXTAREA") { const top = e.target.scrollTop; fit([e.target]); e.target.scrollTop = top; } });
 const val = key => document.querySelector(`[data-key="${key}"]`).value;
 
@@ -90,6 +98,7 @@ async function draw(forget = []) {
   $("mode").textContent = st.home.settings.mode === "practice" ? "Practice mode: no real texts are sent" : "";
   $("parents").replaceChildren(...st.parents.map(p => h("option", { value: linkText(p) })));
   $("side").replaceChildren(...side()); $("main").replaceChildren(...[middle()].flat(9).filter(Boolean)); $("panel").replaceChildren(...[panel()].flat(9).filter(Boolean));
+  drawModal();
   document.querySelectorAll("[data-key]").forEach(e => { if (e.dataset.key in typed) e.value = typed[e.dataset.key]; });
   fit(document.querySelectorAll("textarea"));
   ["side", "main", "panel"].forEach((i, n) => $(i).scrollTop = scroll[n]); if (texts) document.querySelector(".texts") && (document.querySelector(".texts").scrollTop = texts);
@@ -146,7 +155,7 @@ function choose(id) { if (st.sel !== id) { st.sel = id; draw(); } }
 const reasonFor = s => (st.plan.skipped.find(x => x.id === s.id) || {}).reason;
 function table(c) {
   return h("table", {}, h("thead", {}, h("tr", {}, ["Text", "Student", "Grade", "Notes", "Parents", "Phone numbers", "Status"].map(t => h("th", {}, t)))), h("tbody", {}, c.students.map(s => {
-    const box = h("input", { type: "checkbox", checked: !!s.checked && !!s.active, disabled: !s.active, "aria-label": `Text the parents of ${s.name}`, onchange: () => { s.checked = +box.checked; const ids = checked(); run(() => post(`/classes/${c.id}/checked`, { checked: ids })); } });
+    const box = h("input", { type: "checkbox", checked: !!s.checked && !!s.active, disabled: !s.active, "aria-label": `Text the parents of ${s.name}`, onchange: () => { st.cls.students.find(x => x.id === s.id).checked = +box.checked; const ids = checked(); run(() => post(`/classes/${c.id}/checked`, { checked: ids })); } });
     const reason = reasonFor(s);
     return h("tr", { className: `${s.active ? "" : "off"} ${s.id === st.sel ? "sel" : ""}`, onclick: e => { if (!e.target.closest("button, input[type=checkbox]")) choose(s.id); } }, h("td", { className: "mid" }, box),
       h("td", { className: "name" }, h("button", { type: "button", className: "pick", title: "Show this student's text", "aria-pressed": String(s.id === st.sel), onclick: () => choose(s.id) }, s.name), s.is_new && s.active ? [" ", h("span", { className: "tag" }, "New")] : null),
@@ -174,7 +183,7 @@ async function dropPhone(f) {
   notice(`${pretty(f.phone)} is also listed for ${others.join(", ")}. If this parent asked for no more texts, delete it everywhere.`, btn("Delete everywhere", go(true)), btn("Only here", go(false)), btn("Keep it", () => { notice(""); draw(); }));
 }
 
-const FIELDS = [["name", "Student"], ["grade", "Final score"], ["letter", "Final grade"]]; // everything else is found automatically
+const FIELDS = [["name", "Student"], ["grade", "Current score"], ["letter", "Current grade"]]; // everything else is found automatically
 async function startImport(file) {
   try {
     const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] || ""); r.onerror = () => no(new Error("That file couldn't be read.")); r.readAsDataURL(file); });
@@ -192,13 +201,13 @@ function importBox(pick) {
     h("option", { value: "" }, "Choose a column"), p.headers.map((t, i) => h("option", { value: i }, t || `Column ${i + 1}`))); sel.value = p.mapping[f] ?? ""; return h("label", {}, label, sel); });
   const wiped = [p.clears.notes ? `notes you typed for ${plural(p.clears.notes, "student")}` : "", p.clears.edited ? plural(p.clears.edited, "edited text") : "", p.clears.custom ? "your custom message" : ""].filter(Boolean).join(", ");
   const pickSections = names => redo({ header_row: p.header_row, mapping: p.mapping, sections: names });
-  const sectionBox = p.sections.length > 1 ? h("fieldset", {}, h("legend", {}, "Which sections are in this class?"), p.sections.map(s => { const b = h("input", { type: "checkbox", checked: s.chosen, onchange: () => pickSections(p.sections.filter(x => x === s ? b.checked : x.chosen).map(x => x.name)) }); return h("label", { className: "line" }, b, ` ${s.name} (${plural(s.count, "student")})`); }), btn("Use all sections", () => pickSections(p.sections.map(s => s.name)))) : null;
+  const sectionBox = p.ask_sections ? h("fieldset", {}, h("legend", {}, "Which sections are in this class?"), p.sections.map(s => { const b = h("input", { type: "checkbox", checked: s.chosen, onchange: () => pickSections(p.sections.filter(x => x === s ? b.checked : x.chosen).map(x => x.name)) }); return h("label", { className: "line" }, b, ` ${s.name} (${plural(s.count, "student")})`); }), btn("Use all sections", () => pickSections(p.sections.map(s => s.name)))) : null;
   return [p.wrong_file ? h("div", { className: "box warn" }, h("h2", {}, "Is this the right file for this class?"), h("p", {}, `Only ${p.matched} of the ${p.class_size} students in ${st.cls.name} are in ${filename}. Missing: ${p.missing.join(", ")}.`), h("div", { className: "row" }, btn("Yes, use this file", save), btn("Choose another file", pick), btn("Cancel", cancel))) : null,
     h("div", { className: "box" }, h("h2", {}, `Check ${filename}`), sectionBox, wiped ? h("p", { className: "no" }, `Saving this file will clear ${wiped}.`) : null, p.changed ? h("p", { className: "no" }, "This file's columns are different from last time. Please check them.") : null,
       h("div", { className: "fields" }, selects), p.error ? h("p", { className: "bad", role: "alert" }, p.error) : null,
       p.warnings.length || p.missing.length && !p.wrong_file ? h("ul", { className: "no" }, p.warnings.map(w => h("li", {}, w)), p.missing.length && !p.wrong_file ? h("li", {}, `Not in this file: ${p.missing.join(", ")}. You can decide what to do after saving.`) : null) : null,
       p.wrong_file ? null : h("div", { className: "row" }, btn(p.error ? "Save grades" : `Save ${plural(p.students.length, "student")}`, save, "go", { disabled: !!p.error }), btn("Cancel", cancel))),
-    p.students.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Final grade", "Final score"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.listed, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.letter || ""), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.percent}%`))))) : null];
+    p.students.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Current grade", "Current score"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.listed, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.letter || ""), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.percent}%`))))) : null];
 }
 
 function groups(items) { const g = {}; items.forEach(i => (g[i.reason] ??= new Set()).add(i.name)); return h("ul", {}, Object.entries(g).map(([r, n]) => h("li", {}, `${[...n].join(", ")} (${r})`))); }
@@ -210,7 +219,7 @@ function outcome(b) {
     missed.length ? h("div", {}, "Not sent:", groups(missed)) : null];
 }
 function panel() {
-  if (!st.cls) return phoneCard();
+  if (!st.cls) return null;
   const p = st.plan, n = p.messages.length, b = st.batch && st.batch.state === "running" ? st.batch : null;
   const skip = h("input", { type: "checkbox", checked: st.skip, onchange: () => { st.skip = skip.checked; run(async () => {}); } });
   const fix = s => field(`fix${s.id}`, "", { type: "tel", placeholder: "Add number", "aria-label": `Add a number for ${s.name}` }, phone => post(`/students/${s.id}/phones`, { phone }));
@@ -222,11 +231,9 @@ function panel() {
     top = [h("div", { className: "big", role: "status" }, `Sent ${done} of ${b.messages.length}`), h("progress", { max: b.messages.length, value: done }), h("p", { className: "soft" }, done === b.messages.length ? "Checking with the phone that they went out." : "Keep the phone nearby and connected."), btn("Stop sending", () => post("/stop").catch(e => notice(e.message)), "send")]; }
   else top = [h("div", { className: "big" }, n ? `${plural(n, what)} ready` : `No ${what}s ready`), p.kind === "custom" ? h("p", { className: "soft" }, st.cls.custom ? "Goes to every parent in this class, checked or not." : "Type your message in the Custom message bubble below.") : null, n && p.mode === "gateway" ? h("p", { className: "soft" }, `Takes about ${plural(Math.max(1, Math.round(n * (st.home.settings.delay + .5) / 60)), "minute")}`) : null, btn(n ? `Send ${plural(n, what)}` : "Send", () => startSend(p.digest), "go send", { disabled: !n || !!st.imp }),
     p.repeats ? h("p", {}, h("label", {}, skip, ` Skip ${plural(p.repeats, "text")} already sent, or possibly sent, in the last 24 hours`)) : null];
-  return [h("div", { className: "card" }, top), exampleCard(),
-    skipped.length || off.length ? h("div", { className: "card warn" }, h("h2", {}, "Won't be sent"), skipped.map(x => { const s = st.cls.students.find(y => y.id === x.id); return h("div", { className: "row choice" }, h("span", { className: "grow" }, h("b", {}, x.name), h("br"), x.reason), s && ["no parent", "no phone number"].includes(x.reason) ? h("span", {}, fix(s)) : null); }), off.length ? h("p", {}, h("b", {}, "Unchecked: "), off.map(x => x.name).join(", ")) : null) : null,
-    assignmentCard(),
-    h("div", { className: "card" }, h("h2", {}, "Sent before"), st.cls.history.some(x => x.state === "done") ? h("div", { className: "texts" }, st.cls.history.filter(x => x.state === "done").map(outcome)) : h("p", { className: "soft" }, "Nothing sent for this class yet.")),
-    phoneCard()];
+  const last = st.cls.history.find(x => x.state === "done"), lost = last ? last.messages.filter(m => m.status !== "sent").length : 0;
+  return [h("div", { className: "card" }, top, lost ? h("p", { className: "no" }, `Last send: ${plural(lost, "text")} not confirmed as sent. See History.`) : null, h("p", {}, btn("History", () => openModal("history")))), exampleCard(),
+    skipped.length || off.length ? h("div", { className: "card warn" }, h("h2", {}, "Won't be sent"), skipped.map(x => { const s = st.cls.students.find(y => y.id === x.id); return h("div", { className: "row choice" }, h("span", { className: "grow" }, h("b", {}, x.name), h("br"), x.reason), s && ["no parent", "no phone number"].includes(x.reason) ? h("span", {}, fix(s)) : null); }), off.length ? h("p", {}, h("b", {}, "Unchecked: "), off.map(x => x.name).join(", ")) : null) : null,];
 }
 // The two bubbles. The blue one is what the Send button sends.
 function pickKind(kind) {
@@ -258,13 +265,6 @@ function exampleCard() {
     bubble("custom", "Custom message for the whole class", c.custom_sent ? `✓ Sent ${when(c.custom_sent.when)}${tag}` : null,
       field(`custom${c.id}`, c.custom, { area: true, rows: 3, placeholder: "Example: The science fair is in a week. Please get everything ready.", "aria-label": "Custom message for the whole class" }, text => post(`/classes/${c.id}/custom`, { text })), size(c.custom)));
 }
-function assignmentCard() {
-  const list = st.cls.assignments;
-  if (!list.length) return null;
-  return h("div", { className: "card" }, h("h2", {}, "Assignments to include"), h("p", { className: "small soft" }, "Uncheck one to leave it out of every text, such as a test you haven't graded. The final score doesn't change."),
-    h("div", { className: "texts" }, list.map(a => { const b = h("input", { type: "checkbox", checked: !a.hidden, onchange: () => run(() => post(`/assignments/${a.id}`, { show: b.checked })) });
-      return h("label", { className: "line" }, b, ` ${a.name}`, a.blank ? h("span", { className: a.blank * 2 > a.students ? "small no" : "small soft" }, ` blank for ${a.blank} of ${a.students}`) : null); })));
-}
 function phoneCard() {
   const s = st.home.settings, mode = h("select", { "data-key": "setmode" }, h("option", { value: "practice" }, "Practice (pretend to send)"), h("option", { value: "gateway" }, "Real texts"));
   mode.value = s.mode; mode.dataset.was = s.mode;
@@ -272,7 +272,7 @@ function phoneCard() {
   const keys = ["setmode", "setaddress", "setuser", "setpass", "setdelay"];
   const save = async e => { e.preventDefault(); const [m, address, username, password, delay] = keys.map(val);
     await run(async () => { await post("/settings", { mode: m, address, username, password, delay }); keys.forEach(k => { const x = document.querySelector(`[data-key="${k}"]`); x.dataset.was = x.value; }); st.phoneNote = "Saved."; }); };
-  return h("form", { className: "card", onsubmit: save }, h("h2", {}, "Phone connection"), h("div", { className: "fields" }, h("label", {}, "Mode", mode), h("label", {}, "Phone address", field("setaddress", s.address, { placeholder: "192.168.1.20:8080" })), h("label", {}, "Username", field("setuser", s.username, { autocomplete: "off" })), h("label", {}, "Password", field("setpass", "", { type: "password", autocomplete: "new-password", placeholder: s.has_password ? "Saved" : "" })), h("label", {}, "Seconds between texts", field("setdelay", String(s.delay), { inputMode: "decimal" }))),
+  return h("form", { onsubmit: save }, h("h2", {}, "Phone connection"), h("div", { className: "fields" }, h("label", {}, "Mode", mode), h("label", {}, "Phone address", field("setaddress", s.address, { placeholder: "192.168.1.20:8080" })), h("label", {}, "Username", field("setuser", s.username, { autocomplete: "off" })), h("label", {}, "Password", field("setpass", "", { type: "password", autocomplete: "new-password", placeholder: s.has_password ? "Saved" : "" })), h("label", {}, "Seconds between texts", field("setdelay", String(s.delay), { inputMode: "decimal" }))),
     h("p", { className: "small", role: "status" }, st.phoneNote), h("div", { className: "row" }, h("button", {}, "Save"), btn("Find my phone", look(() => post("/settings/find"))), btn("Test", look(() => post("/settings/test", { address: val("setaddress") })))),
     h("p", { className: "small soft" }, "Connect this computer to the phone's hotspot. Shared Wi-Fi may block the connection or let others see it."));
 }
@@ -303,17 +303,35 @@ async function watch(id) {
   polling = 0;
   const sent = st.batch.messages.filter(m => m.status === "sent").length;
   await run(async () => {});
-  notice(`Finished: ${sent} of ${plural(st.batch.messages.length, "text")} sent. Details are under "Sent before".`);
+  notice(`Finished: ${sent} of ${plural(st.batch.messages.length, "text")} sent. Details are under History.`);
 }
 
-function look(name) {
-  if (name) try { localStorage.setItem("look", name); } catch { /* the style just won't be remembered */ }
-  let now = name; try { now = now || localStorage.getItem("look"); } catch { /* same */ }
-  document.documentElement.dataset.look = now = now === "dark" ? "dark" : "blue";
-  $("looks").replaceChildren(...[["blue", "Light"], ["dark", "Dark"]].map(([k, t]) => btn(t, () => look(k), "", { "aria-pressed": String(k === now) })));
+// Looks are remembered by this browser. The first choice is the default.
+const PREFS = { look: [["blue", "Light"], ["dark", "Dark"]], size: [["normal", "Normal"], ["large", "Large"]] };
+function prefer(key, choice) {
+  if (choice) try { localStorage.setItem(key, choice); } catch { /* it just won't be remembered */ }
+  let now = choice; try { now = now || localStorage.getItem(key); } catch { /* same */ }
+  document.documentElement.dataset[key] = PREFS[key].some(([k]) => k === now) ? now : PREFS[key][0][0];
+}
+const prefButtons = (key, title) => h("div", { className: "row" }, h("span", { className: "label" }, title), PREFS[key].map(([k, t]) => btn(t, () => { prefer(key, k); draw(); }, "", { "aria-pressed": String(document.documentElement.dataset[key] === k) })));
+
+function openModal(name) { notice(""); st.modal = name; if (name === "settings") st.phoneNote = ""; draw(); }
+function drawModal() {
+  if (!st.modal) return;
+  const done = st.cls ? st.cls.history.filter(b => b.state === "done") : [], title = st.modal === "settings" ? "Settings" : `History for ${st.cls.name}`;
+  $("modalbody").replaceChildren(h("div", { className: "row head" }, h("h2", { id: "modaltitle", className: "grow" }, title), btn("Close", () => $("modal").close())),
+    ...(st.modal === "settings" ? [
+      h("section", {}, prefButtons("look", "Style"), prefButtons("size", "Text size")),
+      h("section", {}, phoneCard()),
+      h("section", {}, h("h2", {}, "Back up"), h("p", { className: "small soft" }, "Saves all classes, parents, phone numbers and history to a file. Keep it private."), h("a", { className: "button", href: "/api/backup", download: "" }, "Save a backup"))]
+    : done.length ? done.map(b => h("section", {}, outcome(b))) : [h("p", { className: "soft" }, "Nothing sent for this class yet.")]));
+  if (!$("modal").open) $("modal").showModal();
 }
 addEventListener("pointerdown", () => pointerDown = true, true);
 for (const e of ["pointerup", "pointercancel", "blur"]) addEventListener(e, ev => { if (e !== "blur" || ev.target === window) setTimeout(() => pointerDown = false); }, true);
 addEventListener("hashchange", () => { st.imp = null; st.wrong = {}; run(async () => {}); });
-look(); run(async () => {});
+$("gear").onclick = () => openModal("settings");
+$("modal").addEventListener("close", () => { st.modal = null; $("modalnotice").replaceChildren(); $("modalbody").replaceChildren(); });
+$("modal").addEventListener("click", e => { if (e.target === $("modal")) $("modal").close(); });
+prefer("look"); prefer("size"); run(async () => {});
 })();

@@ -14,7 +14,7 @@ Example message:
 >
 > [Anything she typed in the student's notes]
 
-Letter and percent come from Final Grade and Final Score. Decimals are kept as they appear in the CSV. A grade typed by hand has no letter. No sign-off.
+Letter and percent come from Current Grade and Current Score. Decimals are kept as they appear in the CSV. A grade typed by hand has no letter. No sign-off.
 
 ## 2. Core principles
 
@@ -205,21 +205,23 @@ Rules added while building:
 
 ### Decided (2026-12-23)
 - The teacher chose layout 3 (control panel) and style A (blue). Dark stays as an option; green was removed.
-- **Use Final Score and Final Grade**, not Current. Final appears to count blank work as 0, and parents should see that. The quarter number is ignored.
+- **Use Current Score and Current Grade**, not Final (changed later the same day). Current leaves out ungraded work, while Final counts it as 0. A 0 that was typed in counts in both. The quarter number is ignored.
 - **Low assignments** go in the notes automatically. Below 80% by default, changeable per class (top row) and per student (right side). A student's own percent survives class changes and new CSVs.
-- **Blank grades are listed as 0%.** She can turn an assignment off for the whole class. Excused work (EX) is not listed.
+- **Blank grades are not listed in texts**, because they may just not be graded yet. For missing work to count and be listed, it needs a 0 in the gradebook.
 - **Two bubbles:** the grade text and a custom message. The blue one is what Send sends. The custom message goes once to each number in the class, checked or not.
 - Edited grade texts apply to one student only.
-- **A new CSV clears** typed notes, edited texts and the custom message, after a warning. Sending history, contacts, percents and turned-off assignments stay.
-- One section in the file: picked automatically. Several: she picks one, some or all, and the app remembers.
+- **A new CSV clears** typed notes, edited texts and the custom message, after a warning. Sending history, contacts and percents stay.
+- One section in the file: picked automatically. Several: she picks one, some or all on the first upload only. The app remembers, and asks again only if none of them are in the file.
 - Parent names and phone numbers are separate lists. Every number gets the text.
 
-- **Less clutter:** the upload screen shows only sections, Student, Final score and Final grade. Everything else is found automatically.
+- **Less clutter:** the upload screen shows only sections, Student, Current score and Current grade. Everything else is found automatically.
 - Assignment lines have no empty lines between them. Students sort by last name but show as "First Last".
 - Text length is shown only when a message counts as 4 or more texts.
 
+- **Layout:** left is all classes, middle is the class, right is details and sending. History and Settings (style, text size, phone connection, backup) are pop-ups. Notes show about 3 lines until clicked.
+
 ### Still open
-0. **Text length:** in the test files a class of 24 comes to about 40 to 65 text parts for one number per student, because long texts are split. Test this against the Android sending limit and her phone plan.
+0. **Text length:** in the test files a class of 24 came to about 40 to 65 text parts when blanks were listed for one number per student, because long texts are split. Test this against the Android sending limit and her phone plan.
 1. Test on the Android phone: `gateway-test.py` first, then one class made of test contacts, then more than 30 texts.
 2. Confirm the hotspot connection works, and that "Find my phone" finds it on Windows.
 3. Try `start.bat` on a Windows laptop.

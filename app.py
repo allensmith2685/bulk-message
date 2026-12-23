@@ -7,6 +7,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -107,27 +108,25 @@ def upload(con, body, query, cid):
         mapping = importer.guess_mapping(rows[header_row])
     importer.check_mapping(rows, header_row, mapping)
     counts = importer.count_sections(rows, header_row, mapping)
-    wanted = body.get("sections")
-    if not isinstance(wanted, list):
-        wanted = json.loads(cls["sections"] or "[]")
+    remembered = json.loads(cls["sections"] or "[]")
+    # Asked once, on the first upload. Asked again only if none of the remembered sections are in the file.
+    ask = len(counts) > 1 and not any(c in remembered for c in counts)
+    wanted = body.get("sections") if isinstance(body.get("sections"), list) else remembered
     chosen = list(counts) if len(counts) == 1 else [c for c in counts if c in wanted]
     assignments = importer.find_assignments(rows, header_row, mapping)
-    before = {r["key"]: r for r in con.execute("SELECT * FROM assignments WHERE class_id=?", (cid,))}
+    before = {r["key"] for r in con.execute("SELECT key FROM assignments WHERE class_id=?", (cid,))}
     active = con.execute("SELECT COUNT(*) FROM students WHERE class_id=? AND active=1", (cid,)).fetchone()[0]
     result = {"wrong_file": False, "matched": 0, "class_size": active, "rows": rows[:12], "headers": rows[header_row], "header_row": header_row, "mapping": mapping,
               "changed": changed, "reused": reused, "students": [], "warnings": [], "missing": [], "error": None,
               "sections": [{"name": n, "count": c, "chosen": n in chosen} for n, c in counts.items()],
-              "assignments": len(assignments), "clears": db.will_clear(con, cid)}
+              "ask_sections": ask, "clears": db.will_clear(con, cid)}
     try:
         if len(counts) > 1 and not chosen:
             raise UserError("This file has more than one section. Choose the ones that belong in this class.")
         students, warnings = importer.parse_students(rows, header_row, mapping, chosen)
         here = {a["key"] for a in assignments}
-        if before and here and not here & set(before):
+        if before and here and not here & before:
             warnings.insert(0, "None of the assignments from the last file are in this one. That's normal for a new quarter. Otherwise, check that this file is for this class.")
-        hidden = [r["name"] for k, r in before.items() if r["hidden"] and k in here]
-        if hidden:
-            warnings.append(f"Still left out of texts because you turned them off: {', '.join(hidden)}.")
         pairs, missing, more = db.match_students(con, cid, students)
         wrong_file = len(missing) >= 3 and len(missing) > active / 4
         if wrong_file and body.get("commit") and not body.get("right_file"):
@@ -168,10 +167,6 @@ def remove_parent(con, body, query, sid, pid):
 
 def save_custom(con, body, query, cid):
     con.execute("UPDATE classes SET custom=? WHERE id=?", (db.clean_text(body.get("text", "")), cid))
-
-
-def show_assignment(con, body, query, aid):
-    con.execute("UPDATE assignments SET hidden=? WHERE id=?", (int(not body.get("show")), aid))
 
 
 def ids(body):
@@ -236,7 +231,6 @@ ROUTES = [(m, re.compile(p + r"\Z"), f) for m, p, f in [
     ("POST", r"/api/classes/(\d+)/plan", lambda con, b, q, cid: sending.plan(con, cid, ids(b), bool(b.get("skip_repeats", True)), b.get("kind", "grade"))),
     ("POST", r"/api/classes/(\d+)/cutoff", lambda con, b, q, cid: db.set_class_cutoff(con, cid, b.get("cutoff", ""))),
     ("POST", r"/api/classes/(\d+)/custom", save_custom),
-    ("POST", r"/api/assignments/(\d+)", show_assignment),
     ("POST", r"/api/students/(\d+)/cutoff", lambda con, b, q, sid: db.set_student_cutoff(con, sid, b.get("cutoff", ""))),
     ("POST", r"/api/students/(\d+)/notes", lambda con, b, q, sid: db.set_notes(con, sid, b.get("text", ""))),
     ("POST", r"/api/students/(\d+)/text", lambda con, b, q, sid: sending.edit_text(con, sid, b.get("text", ""))),
@@ -263,11 +257,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # keep student details out of the console
 
-    def reply(self, code, data, kind="application/json"):
+    def reply(self, code, data, kind="application/json", filename=None):
         raw = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
@@ -284,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             name, kind = FILES[url.path]
             with open(os.path.join(STATIC, name), "rb") as f:
                 return self.reply(200, f.read(), kind)
+        if self.command == "GET" and url.path == "/api/backup":
+            return self.reply(200, db.backup(), "application/octet-stream", time.strftime("bulk-message-backup-%Y-%m-%d.db"))
         if self.command != "GET" and self.headers.get("X-Bulk-Message") != "1":
             return self.reply(403, {"error": "Not allowed."})
         try:

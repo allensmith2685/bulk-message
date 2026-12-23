@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import tempfile
 import time
 from decimal import Decimal
 
@@ -38,11 +39,11 @@ CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, batch_id INTEGER NOT NULL REFERENCES batches ON DELETE CASCADE,
   student_id INTEGER, student TEXT NOT NULL, parent TEXT NOT NULL, phone TEXT NOT NULL, body TEXT NOT NULL,
   status TEXT NOT NULL, error TEXT, remote_id TEXT, updated REAL NOT NULL);
--- From the latest CSV. key is the full column heading; hidden=1 keeps it out of every text.
+-- From the latest CSV. key is the full column heading.
 CREATE TABLE IF NOT EXISTS assignments (
   id INTEGER PRIMARY KEY, class_id INTEGER NOT NULL REFERENCES classes ON DELETE CASCADE,
-  key TEXT NOT NULL, name TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
--- dropped=1: she deleted this line from one student's notes.
+  key TEXT NOT NULL, name TEXT NOT NULL);
+-- blank=1: not graded yet. dropped=1: she deleted this line from one student's notes.
 CREATE TABLE IF NOT EXISTS scores (
   student_id INTEGER NOT NULL REFERENCES students ON DELETE CASCADE,
   assignment_id INTEGER NOT NULL REFERENCES assignments ON DELETE CASCADE,
@@ -87,11 +88,30 @@ def init():
                     con.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
                     if column.startswith("sections"):  # remembered columns from before letters and sections existed
                         con.execute("UPDATE classes SET csv_format=NULL")
+        if con.execute("PRAGMA user_version").fetchone()[0] < 1:  # remembered columns still point at the final score
+            con.execute("UPDATE classes SET csv_format=NULL")
+            con.execute("PRAGMA user_version=1")
         # If the app was closed in the middle of sending, be honest about what happened.
         con.execute("UPDATE messages SET status='unknown', error='The app closed before this was confirmed.' "
                     "WHERE status IN ('sending','accepted')")
         con.execute("UPDATE messages SET status='stopped', error='The app closed before this was sent.' WHERE status='queued'")
         con.execute("UPDATE batches SET state='done', note='The app was closed while sending.' WHERE state='running'")
+
+
+def backup():
+    """A copy of everything except the phone app's password, which shouldn't travel in a file."""
+    with tempfile.TemporaryDirectory() as folder:
+        copy = sqlite3.connect(os.path.join(folder, "copy.db"))
+        try:
+            with connect() as con:
+                con.backup(copy)
+            with copy:
+                copy.execute("DELETE FROM settings WHERE key='password'")
+            copy.execute("VACUUM")  # otherwise the password would still be readable in the file
+        finally:
+            copy.close()
+        with open(os.path.join(folder, "copy.db"), "rb") as f:
+            return f.read()
 
 
 def one(con, sql, *args):
@@ -137,19 +157,16 @@ def get_class(con, class_id):
     for r in con.execute("SELECT * FROM phones ORDER BY id"):
         if r["parent_id"] in parents:
             parents[r["parent_id"]]["phones"].append({"id": r["id"], "phone": r["phone"]})
-    assignments = [dict(r) for r in con.execute(
-        "SELECT a.id, a.name, a.hidden, COUNT(s.student_id) students, COALESCE(SUM(s.blank), 0) blank "
-        "FROM assignments a LEFT JOIN scores s ON s.assignment_id=a.id WHERE a.class_id=? GROUP BY a.id ORDER BY a.id", (class_id,))]
     for s in students:
         s["low"] = []
     for r in con.execute("SELECT s.*, a.name FROM scores s JOIN assignments a ON a.id=s.assignment_id "
-                         "WHERE a.class_id=? AND a.hidden=0 AND s.dropped=0 ORDER BY a.id", (class_id,)):
+                         "WHERE a.class_id=? AND s.blank=0 AND s.dropped=0 ORDER BY a.id", (class_id,)):
         s = by_id[r["student_id"]]
         if Decimal(r["percent"]) < Decimal(s["low_cut"] or cls["low_cut"]):
             s["low"].append(low_line(r))
     for s in students:
         s["note_text"] = "\n\n".join(filter(None, ["\n".join(s["low"]), s["notes"]]))
-    return dict(cls, students=students, assignments=assignments)
+    return dict(cls, students=students)
 
 
 def low_line(r):
@@ -171,7 +188,7 @@ def set_notes(con, student_id, text):
     student = next(s for s in cls["students"] if s["id"] == student_id)
     shown, waiting = student["low"], {}
     for r in con.execute("SELECT s.*, a.name FROM scores s JOIN assignments a ON a.id=s.assignment_id "
-                         "WHERE s.student_id=? AND a.hidden=0 ORDER BY s.dropped, a.id", (student_id,)):
+                         "WHERE s.student_id=? AND s.blank=0 ORDER BY s.dropped, a.id", (student_id,)):
         if Decimal(r["percent"]) < Decimal(student["low_cut"] or cls["low_cut"]):
             waiting.setdefault(low_line(r), []).append(r["assignment_id"])
     own, kept = [], []
@@ -241,10 +258,9 @@ def import_students(con, class_id, rows, filename, saved_format, assignments=(),
     pairs, _, _ = match_students(con, class_id, rows)
     # Everything written about the old grades goes. Past texts stay in the sending history.
     con.execute("UPDATE students SET notes='', edited=NULL, edited_from=NULL WHERE class_id=?", (class_id,))
-    hidden = {r["key"] for r in con.execute("SELECT key FROM assignments WHERE class_id=? AND hidden=1", (class_id,))}
     con.execute("DELETE FROM assignments WHERE class_id=?", (class_id,))
-    columns = {a["key"]: con.execute("INSERT INTO assignments (class_id, key, name, hidden) VALUES (?,?,?,?)",
-                                     (class_id, a["key"], a["name"], int(a["key"] in hidden))).lastrowid for a in assignments}
+    columns = {a["key"]: con.execute("INSERT INTO assignments (class_id, key, name) VALUES (?,?,?)",
+                                     (class_id, a["key"], a["name"])).lastrowid for a in assignments}
     first_upload = not con.execute("SELECT 1 FROM students WHERE class_id=?", (class_id,)).fetchone()
     con.execute("UPDATE students SET undecided=1 WHERE class_id=? AND active=1", (class_id,))
     con.execute("UPDATE students SET active=0, is_new=0, checked=0 WHERE class_id=?", (class_id,))

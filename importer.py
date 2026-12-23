@@ -73,7 +73,7 @@ def guess_field(header):
 def guess_mapping(headers):
     def rank(h):  # prefer the column most likely to be the overall percentage
         term, h = TERM.search(h), without_term(h)
-        whole_class = {"final score": 10, "current score": 5}.get(h, 0)  # not "Quizzes Final Score"
+        whole_class = {"current score": 10, "final score": 5}.get(h, 0)  # not "Quizzes Current Score". Current leaves out ungraded work; final counts it as 0
         return (whole_class - 4 * ("unposted" in h) + (int(term[1]) / 100 if term else 0) + 3 * bool(re.search(r"final|current|overall", h)) + 2 * bool(re.search(r"%|percent|score", h)))
     found = {}
     for i, h in enumerate(headers):
@@ -83,7 +83,7 @@ def guess_mapping(headers):
     if "name" in found:
         found.pop("first", None)
         found.pop("last", None)
-    if "grade" in found and "letter" not in found:  # "Final Score (Quarter 2)" goes with "Final Grade (Quarter 2)"
+    if "grade" in found and "letter" not in found:  # "Current Score (Quarter 2)" goes with "Current Grade (Quarter 2)"
         score = headers[found["grade"]].lower()
         partner = [i for i, h in enumerate(headers) if h.lower() == score.replace("score", "grade") != score]
         if partner:
@@ -167,7 +167,7 @@ def find_assignments(rows, header_row, mapping):
 
 
 def score(cell, points):
-    """Return {'percent', 'blank'}. Blank counts as 0, as it does in the final score. 'EX' and other words give None."""
+    """Return {'percent', 'blank'}. blank=1: not graded yet, so it stays out of texts. 'EX' and other words give None."""
     value = Decimal(0) if not cell else number(cell)
     if value is None:
         return None
@@ -198,7 +198,7 @@ def parse_students(rows, header_row, mapping, sections=None):
     if "name" not in mapping and not ("first" in mapping and "last" in mapping):
         raise UserError("Choose the Student column.")
     if "grade" not in mapping:
-        raise UserError("Choose the Final score column. It needs a percentage.")
+        raise UserError("Choose the Current score column. It needs a percentage.")
 
     students, warnings, seen = [], [], {}
     assignments = find_assignments(rows, header_row, mapping)
