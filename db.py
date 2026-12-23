@@ -223,9 +223,11 @@ def set_student_cutoff(con, student_id, text):
 
 def will_clear(con, class_id):
     """What a new CSV would wipe, so the page can warn her first."""
-    row = one(con, "SELECT custom<>'' custom, (SELECT COUNT(*) FROM students WHERE class_id=c.id AND notes<>'') notes, "
-                   "(SELECT COUNT(*) FROM students WHERE class_id=c.id AND edited IS NOT NULL) edited FROM classes c WHERE id=?", class_id)
-    return dict(row)
+    def names(which):
+        rows = con.execute(f"SELECT * FROM students WHERE class_id=? AND {which}", (class_id,)).fetchall()
+        return [s["name"] for s in sorted(rows, key=last_first)]
+    return {"custom": one(con, "SELECT custom FROM classes WHERE id=?", class_id)["custom"], "notes": names("notes<>''"),
+            "edited": names("edited IS NOT NULL"), "grades": names("by_hand=1 AND active=1 AND percent IS NOT NULL")}
 
 
 def match_students(con, class_id, rows):

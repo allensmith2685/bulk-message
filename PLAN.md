@@ -211,6 +211,7 @@ Rules added while building:
 - **Two bubbles:** the grade text and a custom message. The blue one is what Send sends. The custom message goes once to each number in the class, checked or not.
 - Edited grade texts apply to one student only.
 - **A new CSV clears** typed notes, edited texts and the custom message, after a warning. Sending history, contacts and percents stay.
+- **Later uploads** go straight in if nothing would be erased and the file looks right. Otherwise she sees exactly what will be erased, or the warning, and confirms.
 - One section in the file: picked automatically. Several: she picks one, some or all on the first upload only. The app remembers, and asks again only if none of them are in the file.
 - Parent names and phone numbers are separate lists. Every number gets the text.
 

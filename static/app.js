@@ -188,26 +188,40 @@ async function startImport(file) {
   try {
     const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] || ""); r.onerror = () => no(new Error("That file couldn't be read.")); r.readAsDataURL(file); });
     const imp = { data, filename: file.name, cid: st.cls.id };
+    if (document.activeElement) document.activeElement.blur(); // save whatever she is still typing, so it is listed too
+    await saving;
     imp.p = await post(`/classes/${imp.cid}/csv`, { data, filename: file.name });
+    const p = imp.p;
+    if (p.reused && !p.error && !p.wrong_file && !p.ask_sections && !p.warnings.length && !erases(p).length) return await saveImport(imp);
     st.imp = imp; notice(""); await draw(); $("main").scrollTop = 0;
   } catch (e) { notice(e.message); }
 }
+// What uploading would wipe, in her words. Empty means nothing she wrote is lost.
+function erases({ clears: c }) {
+  const who = (what, names) => names.length ? `${what} ${names.join(", ")}` : "";
+  return [who("Notes you typed for", c.notes), who("Texts you edited for", c.edited), who("Grades you typed by hand for", c.grades), c.custom ? `Your custom message: "${c.custom.length > 80 ? c.custom.slice(0, 80) + "..." : c.custom}"` : ""].filter(Boolean);
+}
+const saveImport = ({ p, data, filename, cid }) => run(async () => {
+  const r = await post(`/classes/${cid}/csv`, { data, filename, header_row: p.header_row, mapping: p.mapping, sections: p.sections.filter(s => s.chosen).map(s => s.name), commit: true, right_file: p.wrong_file });
+  st.imp = null;
+  notice(`${p.reused ? "Updated grades for" : "Saved"} ${plural(r.count, "student")}.` + (r.blocked ? ` ${plural(r.blocked, "phone number")} you deleted before stayed deleted.` : ""));
+});
 function importBox(pick) {
   const { p, data, filename, cid } = st.imp;
   const redo = async choice => { try { st.imp.p = await post(`/classes/${cid}/csv`, { data, filename, sections: p.sections.filter(s => s.chosen).map(s => s.name), ...choice }); } catch (e) { notice(e.message); } draw(); };
-  const save = () => run(async () => { const r = await post(`/classes/${cid}/csv`, { data, filename, header_row: p.header_row, mapping: p.mapping, sections: p.sections.filter(s => s.chosen).map(s => s.name), commit: true, right_file: p.wrong_file }); st.imp = null; notice(`Saved ${plural(r.count, "student")}.` + (r.blocked ? ` ${plural(r.blocked, "phone number")} you deleted before stayed deleted.` : "")); });
+  const save = () => saveImport(st.imp);
   const cancel = () => { st.imp = null; draw(); };
   const selects = FIELDS.map(([f, label]) => { const sel = h("select", { onchange: () => { const m = { ...p.mapping }; if (sel.value === "") delete m[f]; else { m[f] = +sel.value; if (f === "name") { delete m.first; delete m.last; } } redo({ header_row: p.header_row, mapping: m }); } },
     h("option", { value: "" }, "Choose a column"), p.headers.map((t, i) => h("option", { value: i }, t || `Column ${i + 1}`))); sel.value = p.mapping[f] ?? ""; return h("label", {}, label, sel); });
-  const wiped = [p.clears.notes ? `notes you typed for ${plural(p.clears.notes, "student")}` : "", p.clears.edited ? plural(p.clears.edited, "edited text") : "", p.clears.custom ? "your custom message" : ""].filter(Boolean).join(", ");
+  const erased = erases(p), again = p.reused && !p.error && !p.ask_sections; // same class, same columns: only ask about what matters
   const pickSections = names => redo({ header_row: p.header_row, mapping: p.mapping, sections: names });
   const sectionBox = p.ask_sections ? h("fieldset", {}, h("legend", {}, "Which sections are in this class?"), p.sections.map(s => { const b = h("input", { type: "checkbox", checked: s.chosen, onchange: () => pickSections(p.sections.filter(x => x === s ? b.checked : x.chosen).map(x => x.name)) }); return h("label", { className: "line" }, b, ` ${s.name} (${plural(s.count, "student")})`); }), btn("Use all sections", () => pickSections(p.sections.map(s => s.name)))) : null;
   return [p.wrong_file ? h("div", { className: "box warn" }, h("h2", {}, "Is this the right file for this class?"), h("p", {}, `Only ${p.matched} of the ${p.class_size} students in ${st.cls.name} are in ${filename}. Missing: ${p.missing.join(", ")}.`), h("div", { className: "row" }, btn("Yes, use this file", save), btn("Choose another file", pick), btn("Cancel", cancel))) : null,
-    h("div", { className: "box" }, h("h2", {}, `Check ${filename}`), sectionBox, wiped ? h("p", { className: "no" }, `Saving this file will clear ${wiped}.`) : null, p.changed ? h("p", { className: "no" }, "This file's columns are different from last time. Please check them.") : null,
-      h("div", { className: "fields" }, selects), p.error ? h("p", { className: "bad", role: "alert" }, p.error) : null,
+    h("div", { className: "box" }, h("h2", {}, again ? `Upload ${filename}?` : `Check ${filename}`), sectionBox, erased.length ? h("div", { className: "no" }, h("b", {}, "This will erase:"), h("ul", {}, erased.map(e => h("li", {}, e))), h("p", { className: "soft" }, "Parents, phone numbers and history stay.")) : null, p.changed ? h("p", { className: "no" }, "This file's columns are different from last time. Please check them.") : null,
+      again ? null : h("div", { className: "fields" }, selects), p.error ? h("p", { className: "bad", role: "alert" }, p.error) : null,
       p.warnings.length || p.missing.length && !p.wrong_file ? h("ul", { className: "no" }, p.warnings.map(w => h("li", {}, w)), p.missing.length && !p.wrong_file ? h("li", {}, `Not in this file: ${p.missing.join(", ")}. You can decide what to do after saving.`) : null) : null,
-      p.wrong_file ? null : h("div", { className: "row" }, btn(p.error ? "Save grades" : `Save ${plural(p.students.length, "student")}`, save, "go", { disabled: !!p.error }), btn("Cancel", cancel))),
-    p.students.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Current grade", "Current score"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.listed, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.letter || ""), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.percent}%`))))) : null];
+      p.wrong_file ? null : h("div", { className: "row" }, btn(again ? (erased.length ? "Erase and upload" : "Upload") : p.error ? "Save grades" : `Save ${plural(p.students.length, "student")}`, save, "go", { disabled: !!p.error }), btn("Cancel", cancel))),
+    p.students.length && !again ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Current grade", "Current score"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.listed, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.letter || ""), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.percent}%`))))) : null];
 }
 
 function groups(items) { const g = {}; items.forEach(i => (g[i.reason] ??= new Set()).add(i.name)); return h("ul", {}, Object.entries(g).map(([r, n]) => h("li", {}, `${[...n].join(", ")} (${r})`))); }
