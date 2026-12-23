@@ -196,9 +196,9 @@ def parse_students(rows, header_row, mapping, sections=None):
         raise UserError("Pick which row has the column headings.")
     check_mapping(rows, header_row, mapping)
     if "name" not in mapping and not ("first" in mapping and "last" in mapping):
-        raise UserError("Choose the student name column (or both first and last name).")
+        raise UserError("Choose the Student column.")
     if "grade" not in mapping:
-        raise UserError("Choose the column with the final grade percentage.")
+        raise UserError("Choose the Final score column. It needs a percentage.")
 
     students, warnings, seen = [], [], {}
     assignments = find_assignments(rows, header_row, mapping)
@@ -214,9 +214,9 @@ def parse_students(rows, header_row, mapping, sections=None):
         key = ("id", ext_id) if ext_id else ("name", name_key(name))
         if key in seen:
             if ext_id:
-                raise UserError(f"Two rows have the same student ID ({seen[key]} and {name}). Fix the file or choose a different ID column.")
+                raise UserError(f"Two rows have the same student ID ({seen[key]} and {name}). Fix the file and try again.")
             raise UserError(f"There are two students named {name}, so their grades could get mixed up. "
-                            "Choose a student ID column, or make the names different in the file.")
+                            "Make the names different in the file and try again.")
         seen[key] = name
         percent = parse_percent(cell("grade"))
         if percent is None:
@@ -231,7 +231,7 @@ def parse_students(rows, header_row, mapping, sections=None):
                     phones.append(phone)
         letter = cell("letter").upper()
         scores = {a["key"]: score(row[a["col"]], a["points"]) for a in assignments}
-        students.append({"name": name, "ext_id": ext_id, "percent": percent,
+        students.append({"name": name, "listed": cell("name") or name, "ext_id": ext_id, "percent": percent,
                          "letter": letter if percent is not None and re.fullmatch(r"[A-F][+-]?", letter) else None,
                          "scores": {k: v for k, v in scores.items() if v},
                          "parent": clean_name(cell("parent")), "phones": phones})

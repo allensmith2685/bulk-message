@@ -58,7 +58,8 @@ function field(key, value, props, save) {
   el.dataset.was = value;
   if (st.wrong[key]) el.classList.add("wrong");
   if (save) {
-    const go = () => { if (!drawing && el.isConnected && el.value !== el.dataset.was && !el.dataset.busy) { el.dataset.busy = "1"; run(() => save(el.value), key); } };
+    const go = () => { if (area && !drawing && el.value !== el.dataset.was && el.value.trimEnd() === el.dataset.was) { el.value = el.dataset.was; fit([el]); } // only blank lines were added
+      if (!drawing && el.isConnected && el.value !== el.dataset.was && !el.dataset.busy) { el.dataset.busy = "1"; run(() => save(el.value), key); } };
     el.addEventListener("focusout", go);
     if (!area) el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") { el.value = el.dataset.was; delete st.wrong[key]; el.classList.remove("wrong"); } });
   }
@@ -135,6 +136,12 @@ function missingBox() {
       s.percent !== null ? btn(`Text old grade: ${s.percent}%${s.graded ? ` from ${day(s.graded)}` : ""}`, () => choose(s, "use old grade")) : null, btn("Keep, don't text", () => choose(s, "keep")), sure("Remove from class", "Really remove?", () => run(() => del(`/students/${s.id}`))))));
 }
 
+// The first click opens an empty line under the assignments. Once she has notes, clicks are left alone.
+function startNote(el, s) {
+  if (!s.low.length || s.notes || el.value !== el.dataset.was || el.selectionStart !== el.selectionEnd) return;
+  el.value += "\n\n"; fit([el]);
+  el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight;
+}
 function choose(id) { if (st.sel !== id) { st.sel = id; draw(); } }
 const reasonFor = s => (st.plan.skipped.find(x => x.id === s.id) || {}).reason;
 function table(c) {
@@ -144,7 +151,7 @@ function table(c) {
     return h("tr", { className: `${s.active ? "" : "off"} ${s.id === st.sel ? "sel" : ""}`, onclick: e => { if (!e.target.closest("button, input[type=checkbox]")) choose(s.id); } }, h("td", { className: "mid" }, box),
       h("td", { className: "name" }, h("button", { type: "button", className: "pick", title: "Show this student's text", "aria-pressed": String(s.id === st.sel), onclick: () => choose(s.id) }, s.name), s.is_new && s.active ? [" ", h("span", { className: "tag" }, "New")] : null),
       h("td", {}, h("div", { className: "grade" }, field(`grade${s.id}`, s.percent ?? "", { className: s.percent === null ? "add" : "cell", placeholder: "Grade", "aria-label": `Grade for ${s.name}`, inputMode: "decimal" }, grade => post(`/students/${s.id}/grade`, { grade })), s.percent === null ? "" : "%", s.letter ? h("b", {}, s.letter) : null), s.by_hand ? h("div", { className: "small soft" }, "typed in") : null),
-      h("td", { className: "notes" }, field(`note${s.id}`, s.note_text, { area: true, rows: 1, className: s.note_text ? "cell" : "add", placeholder: "+ note", "aria-label": `Notes for ${s.name}` }, text => post(`/students/${s.id}/notes`, { text }))),
+      h("td", { className: "notes" }, field(`note${s.id}`, s.note_text, { area: true, rows: 1, className: s.note_text ? "cell" : "add", placeholder: "+ note", onclick: e => startNote(e.target, s), "aria-label": `Notes for ${s.name}` }, text => post(`/students/${s.id}/notes`, { text }))),
       h("td", {}, parentNames(s)), h("td", {}, phoneList(s)),
       h("td", { className: "mid" }, h("div", { className: reason ? "no" : "ok" }, reason ? reason[0].toUpperCase() + reason.slice(1) : "Ready"), s.edited ? h("div", { className: "small soft" }, "Text edited") : null, s.last_sent ? h("div", { className: "small soft" }, `Sent ${s.last_sent.grade}, ${day(s.last_sent.when)}`) : null, sure("Remove", "Really remove?", () => run(() => del(`/students/${s.id}`)), "x", { "aria-label": `Remove ${s.name} from class` })));
   })));
@@ -167,7 +174,7 @@ async function dropPhone(f) {
   notice(`${pretty(f.phone)} is also listed for ${others.join(", ")}. If this parent asked for no more texts, delete it everywhere.`, btn("Delete everywhere", go(true)), btn("Only here", go(false)), btn("Keep it", () => { notice(""); draw(); }));
 }
 
-const FIELDS = [["name", "Student name"], ["first", "First name (if separate)"], ["last", "Last name (if separate)"], ["grade", "Final score %"], ["letter", "Final grade letter (optional)"], ["section", "Section (optional)"], ["id", "Student ID (optional)"], ["parent", "Parent name (optional)"], ["phone", "Parent phone (optional)"]];
+const FIELDS = [["name", "Student"], ["grade", "Final score"], ["letter", "Final grade"]]; // everything else is found automatically
 async function startImport(file) {
   try {
     const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] || ""); r.onerror = () => no(new Error("That file couldn't be read.")); r.readAsDataURL(file); });
@@ -181,19 +188,17 @@ function importBox(pick) {
   const redo = async choice => { try { st.imp.p = await post(`/classes/${cid}/csv`, { data, filename, sections: p.sections.filter(s => s.chosen).map(s => s.name), ...choice }); } catch (e) { notice(e.message); } draw(); };
   const save = () => run(async () => { const r = await post(`/classes/${cid}/csv`, { data, filename, header_row: p.header_row, mapping: p.mapping, sections: p.sections.filter(s => s.chosen).map(s => s.name), commit: true, right_file: p.wrong_file }); st.imp = null; notice(`Saved ${plural(r.count, "student")}.` + (r.blocked ? ` ${plural(r.blocked, "phone number")} you deleted before stayed deleted.` : "")); });
   const cancel = () => { st.imp = null; draw(); };
-  const head = h("select", { onchange: () => redo({ header_row: +head.value }) }, p.rows.map((r, i) => h("option", { value: i }, `Row ${i + 1}: ${r.filter(Boolean).join(", ").slice(0, 60) || "(blank)"}`)), p.header_row >= p.rows.length ? h("option", { value: p.header_row }, `Row ${p.header_row + 1}`) : null);
-  head.value = p.header_row;
-  const selects = FIELDS.map(([f, label]) => { const sel = h("select", { onchange: () => { const m = { ...p.mapping }; if (sel.value === "") delete m[f]; else { m[f] = +sel.value; if (f === "name") { delete m.first; delete m.last; } if (f === "first" || f === "last") delete m.name; } redo({ header_row: p.header_row, mapping: m }); } },
-    h("option", { value: "" }, "Not in this file"), p.headers.map((t, i) => h("option", { value: i }, t || `Column ${i + 1}`))); sel.value = p.mapping[f] ?? ""; return h("label", {}, label, sel); });
+  const selects = FIELDS.map(([f, label]) => { const sel = h("select", { onchange: () => { const m = { ...p.mapping }; if (sel.value === "") delete m[f]; else { m[f] = +sel.value; if (f === "name") { delete m.first; delete m.last; } } redo({ header_row: p.header_row, mapping: m }); } },
+    h("option", { value: "" }, "Choose a column"), p.headers.map((t, i) => h("option", { value: i }, t || `Column ${i + 1}`))); sel.value = p.mapping[f] ?? ""; return h("label", {}, label, sel); });
   const wiped = [p.clears.notes ? `notes you typed for ${plural(p.clears.notes, "student")}` : "", p.clears.edited ? plural(p.clears.edited, "edited text") : "", p.clears.custom ? "your custom message" : ""].filter(Boolean).join(", ");
   const pickSections = names => redo({ header_row: p.header_row, mapping: p.mapping, sections: names });
   const sectionBox = p.sections.length > 1 ? h("fieldset", {}, h("legend", {}, "Which sections are in this class?"), p.sections.map(s => { const b = h("input", { type: "checkbox", checked: s.chosen, onchange: () => pickSections(p.sections.filter(x => x === s ? b.checked : x.chosen).map(x => x.name)) }); return h("label", { className: "line" }, b, ` ${s.name} (${plural(s.count, "student")})`); }), btn("Use all sections", () => pickSections(p.sections.map(s => s.name)))) : null;
   return [p.wrong_file ? h("div", { className: "box warn" }, h("h2", {}, "Is this the right file for this class?"), h("p", {}, `Only ${p.matched} of the ${p.class_size} students in ${st.cls.name} are in ${filename}. Missing: ${p.missing.join(", ")}.`), h("div", { className: "row" }, btn("Yes, use this file", save), btn("Choose another file", pick), btn("Cancel", cancel))) : null,
-    h("div", { className: "box" }, h("h2", {}, `Check ${filename}`), sectionBox, wiped ? h("p", { className: "no" }, `Saving this file will clear ${wiped}.`) : null, p.assignments ? h("p", {}, `Found ${plural(p.assignments, "assignment")}. Blank grades count as 0%.`) : null, p.changed ? h("p", { className: "no" }, "This file's columns are different from last time. Please check them.") : null,
-      h("div", { className: "fields" }, h("label", {}, "Row with the column headings", head), selects), p.error ? h("p", { className: "bad", role: "alert" }, p.error) : null,
+    h("div", { className: "box" }, h("h2", {}, `Check ${filename}`), sectionBox, wiped ? h("p", { className: "no" }, `Saving this file will clear ${wiped}.`) : null, p.changed ? h("p", { className: "no" }, "This file's columns are different from last time. Please check them.") : null,
+      h("div", { className: "fields" }, selects), p.error ? h("p", { className: "bad", role: "alert" }, p.error) : null,
       p.warnings.length || p.missing.length && !p.wrong_file ? h("ul", { className: "no" }, p.warnings.map(w => h("li", {}, w)), p.missing.length && !p.wrong_file ? h("li", {}, `Not in this file: ${p.missing.join(", ")}. You can decide what to do after saving.`) : null) : null,
       p.wrong_file ? null : h("div", { className: "row" }, btn(p.error ? "Save grades" : `Save ${plural(p.students.length, "student")}`, save, "go", { disabled: !!p.error }), btn("Cancel", cancel))),
-    p.students.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Grade", "Parent in file", "Phone in file"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.name, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.letter || ""} ${s.percent}%`), h("td", { className: "mid" }, s.parent), h("td", { className: "mid" }, s.phones.map(pretty).join(", ")))))) : null];
+    p.students.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Student", "Final grade", "Final score"].map(t => h("th", {}, t)))), h("tbody", {}, p.students.map(s => h("tr", {}, h("td", { className: "name" }, s.listed, " ", st.cls.students.length && !s.known ? h("span", { className: "tag" }, "New") : null), h("td", { className: "mid" }, s.letter || ""), h("td", { className: "mid" }, s.percent === null ? "None" : `${s.percent}%`))))) : null];
 }
 
 function groups(items) { const g = {}; items.forEach(i => (g[i.reason] ??= new Set()).add(i.name)); return h("ul", {}, Object.entries(g).map(([r, n]) => h("li", {}, `${[...n].join(", ")} (${r})`))); }
@@ -219,7 +224,6 @@ function panel() {
     p.repeats ? h("p", {}, h("label", {}, skip, ` Skip ${plural(p.repeats, "text")} already sent, or possibly sent, in the last 24 hours`)) : null];
   return [h("div", { className: "card" }, top), exampleCard(),
     skipped.length || off.length ? h("div", { className: "card warn" }, h("h2", {}, "Won't be sent"), skipped.map(x => { const s = st.cls.students.find(y => y.id === x.id); return h("div", { className: "row choice" }, h("span", { className: "grow" }, h("b", {}, x.name), h("br"), x.reason), s && ["no parent", "no phone number"].includes(x.reason) ? h("span", {}, fix(s)) : null); }), off.length ? h("p", {}, h("b", {}, "Unchecked: "), off.map(x => x.name).join(", ")) : null) : null,
-    n ? h("div", { className: "card" }, h("h2", {}, "Everyone who will get a text"), h("div", { className: "texts", tabIndex: 0 }, p.messages.map(m => [h("div", { className: "small soft" }, `${m.parent || "No name"}, ${pretty(m.phone)}`), h("div", { className: "msg" }, m.body)]))) : null,
     assignmentCard(),
     h("div", { className: "card" }, h("h2", {}, "Sent before"), st.cls.history.some(x => x.state === "done") ? h("div", { className: "texts" }, st.cls.history.filter(x => x.state === "done").map(outcome)) : h("p", { className: "soft" }, "Nothing sent for this class yet.")),
     phoneCard()];
@@ -235,11 +239,11 @@ function bubble(kind, title, sent, ...inside) {
   return h("div", { className: `bubble ${on ? "on" : ""}`, onclick: () => pickKind(kind) },
     h("div", { className: "row" }, h("button", { type: "button", className: "choose grow", "aria-pressed": String(on) }, title), h("span", { className: "small" }, on ? "Selected to send" : "Click to select")), inside, sent ? h("div", { className: "small sent" }, sent) : null);
 }
-// Long texts are split by the phone network and joined again on the parent's phone.
+// Long texts are split by the phone network and joined again on the parent's phone. Only worth mentioning when it's a lot.
 function size(text) {
   if (!text) return null;
   const plain = /^[\x00-\x7f]*$/.test(text), n = [...text].length, parts = n <= (plain ? 160 : 70) ? 1 : Math.ceil(n / (plain ? 153 : 67));
-  return h("div", { className: "small" }, `${n} characters, ${parts === 1 ? "1 text" : `counts as about ${parts} texts`}`);
+  return parts < 4 ? null : h("div", { className: "small" }, `Long message: counts as about ${parts} texts`);
 }
 function exampleCard() {
   const c = st.cls, s = c.students.find(x => x.id === st.sel), tag = c.settings.mode === "practice" ? " (practice)" : "";

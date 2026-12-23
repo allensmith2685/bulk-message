@@ -201,7 +201,7 @@ Rules added while building:
   - **Wrong-file warning:** if more than a quarter of the current class (and at least 3 students) is missing from the new CSV, ask "Is this the right file for this class?" before saving anything. Show how many match and who is missing, with "Yes, use this file" and "Choose another file". Students already marked missing from an earlier upload don't count.
   - "Check everyone" does not re-check these students until she has chosen. This replaces the current behavior, where they can't be checked at all.
 
-- **Sending is one click**, followed by a 5-second countdown with Cancel. The full list of texts is always on screen, and only the exact list she saw can be sent.
+- **Sending is one click**, followed by a 5-second countdown with Cancel. If anything changed since the page last updated, the send is refused. Everyone with a grade and a number is assumed to get a text; "Won't be sent" lists the rest.
 
 ### Decided (2026-12-23)
 - The teacher chose layout 3 (control panel) and style A (blue). Dark stays as an option; green was removed.
@@ -213,6 +213,10 @@ Rules added while building:
 - **A new CSV clears** typed notes, edited texts and the custom message, after a warning. Sending history, contacts, percents and turned-off assignments stay.
 - One section in the file: picked automatically. Several: she picks one, some or all, and the app remembers.
 - Parent names and phone numbers are separate lists. Every number gets the text.
+
+- **Less clutter:** the upload screen shows only sections, Student, Final score and Final grade. Everything else is found automatically.
+- Assignment lines have no empty lines between them. Students sort by last name but show as "First Last".
+- Text length is shown only when a message counts as 4 or more texts.
 
 ### Still open
 0. **Text length:** in the test files a class of 24 comes to about 40 to 65 text parts for one number per student, because long texts are split. Test this against the Android sending limit and her phone plan.

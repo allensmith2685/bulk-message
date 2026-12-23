@@ -32,7 +32,7 @@ td.name { font-weight:600; min-width:95px; padding-top:10px; } td.mid { padding-
 .ok { color:var(--good); font-weight:600; } .no { color:var(--warn); font-weight:600; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px; margin-bottom:12px; } .card.warn, .box.warn { background:var(--warnbg); color:var(--warn); } .warn input { color:var(--ink); }
 .box { margin:12px 14px; padding:14px; border:1px solid var(--line); border-radius:var(--r); background:var(--card); } .choice { padding:8px 0; border-top:1px solid var(--line); } .choice input { width:110px; } .choice button { color:var(--ink); }
-.big { font-size:28px; font-weight:700; line-height:1.15; } .texts { max-height:230px; overflow:auto; } .msg { background:var(--main); color:var(--on); border-radius:13px 13px 13px 3px; padding:8px 12px; margin:3px 0 10px; overflow-wrap:anywhere; white-space:pre-wrap; }
+.big { font-size:28px; font-weight:700; line-height:1.15; } .texts { max-height:230px; overflow:auto; }
 .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; } .fields label { font-size:13px; } progress { width:100%; height:14px; accent-color:var(--main); }
 textarea { display:block; resize:none; line-height:1.35; } td.notes { min-width:180px; width:26%; } td:nth-child(5) input { min-width:118px; } td input[type=tel] { min-width:128px; } td.notes textarea { max-height:150px; font-size:13px; }
 tbody tr { cursor:pointer; } tr.sel { background:var(--sel); color:var(--selink); } tr.sel .soft { color:inherit; } tr.sel td:first-child { box-shadow:inset 4px 0 var(--main); }

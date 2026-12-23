@@ -6,7 +6,7 @@ import sqlite3
 import time
 from decimal import Decimal
 
-from importer import UserError, clean_name, name_key, normalize_phone, number, parse_percent
+from importer import SUFFIX, UserError, clean_name, name_key, normalize_phone, number, parse_percent
 
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bulk-message.db")
 
@@ -55,6 +55,7 @@ ADDED = {
                  "undecided INTEGER NOT NULL DEFAULT 0", "letter TEXT",
                  "notes TEXT NOT NULL DEFAULT ''",  # only what she typed; assignment lines are worked out
                  "edited TEXT", "edited_from TEXT",  # her version of the text, and the automatic one it replaced
+                 "listed TEXT",  # the name as the CSV has it, "Last, First", for sorting
                  "low_cut TEXT"),  # NULL: use the class percent
     "classes": ("low_cut TEXT NOT NULL DEFAULT '80'", "custom TEXT NOT NULL DEFAULT ''", "sections TEXT"),
     "batches": ("kind TEXT NOT NULL DEFAULT 'grade'",),
@@ -107,10 +108,23 @@ def class_name(name):
     return name[:80]
 
 
+def last_first(student):
+    """Sort key: last name, then first. Uses the CSV's own "Last, First" when there is one."""
+    listed = student["listed"] or ""
+    if "," in listed:
+        last, first = listed.split(",", 1)
+    else:
+        words = student["name"].split()
+        end = len(words) - 1 if len(words) > 2 and SUFFIX.match(words[-1]) else len(words)
+        last, first = words[end - 1], " ".join(words[:end - 1])
+    return name_key(last), name_key(first), student["id"]
+
+
 def get_class(con, class_id):
     cls = one(con, "SELECT id, name, last_file, last_upload, low_cut, custom FROM classes WHERE id=?", class_id)
     students = [dict(r, parents=[]) for r in con.execute(
-        "SELECT * FROM students WHERE class_id=? ORDER BY name COLLATE NOCASE", (class_id,))]
+        "SELECT * FROM students WHERE class_id=?", (class_id,))]
+    students.sort(key=last_first)
     by_id = {s["id"]: s for s in students}
     parents = {}
     for r in con.execute(
@@ -134,7 +148,7 @@ def get_class(con, class_id):
         if Decimal(r["percent"]) < Decimal(s["low_cut"] or cls["low_cut"]):
             s["low"].append(low_line(r))
     for s in students:
-        s["note_text"] = "\n\n".join(s["low"] + ([s["notes"]] if s["notes"] else []))
+        s["note_text"] = "\n\n".join(filter(None, ["\n".join(s["low"]), s["notes"]]))
     return dict(cls, students=students, assignments=assignments)
 
 
@@ -211,10 +225,10 @@ def match_students(con, class_id, rows):
         else:
             hits = same_name
         if len(hits) > 1:
-            raise UserError(f"There is more than one {row['name']} in this class. Choose the student ID column so their grades don't get mixed up.")
+            raise UserError(f"There is more than one {row['name']} in this class. Make the names different in the file so their grades don't get mixed up.")
         match = hits[0] if hits else None
         if match and match["id"] in used:
-            raise UserError(f"Two rows in the file match {match['name']}. Check the student ID column.")
+            raise UserError(f"Two rows in the file match {match['name']}. Check the file for a repeated student.")
         if match:
             used.add(match["id"])
         pairs.append((row, match))
@@ -238,11 +252,11 @@ def import_students(con, class_id, rows, filename, saved_format, assignments=(),
     for row, match in pairs:
         if match:
             sid = match["id"]
-            con.execute("UPDATE students SET name=?, percent=?, letter=?, active=1, checked=1, undecided=0, by_hand=0, graded=?, "
-                        "ext_id=COALESCE(?, ext_id) WHERE id=?", (row["name"], row["percent"], row["letter"], time.time(), row["ext_id"], sid))
+            con.execute("UPDATE students SET name=?, listed=?, percent=?, letter=?, active=1, checked=1, undecided=0, by_hand=0, graded=?, "
+                        "ext_id=COALESCE(?, ext_id) WHERE id=?", (row["name"], row["listed"], row["percent"], row["letter"], time.time(), row["ext_id"], sid))
         else:
-            sid = con.execute("INSERT INTO students (class_id, ext_id, name, percent, letter, is_new, graded) VALUES (?,?,?,?,?,?,?)",
-                              (class_id, row["ext_id"], row["name"], row["percent"], row["letter"], int(not first_upload), time.time())).lastrowid
+            sid = con.execute("INSERT INTO students (class_id, ext_id, name, listed, percent, letter, is_new, graded) VALUES (?,?,?,?,?,?,?,?)",
+                              (class_id, row["ext_id"], row["name"], row["listed"], row["percent"], row["letter"], int(not first_upload), time.time())).lastrowid
         con.executemany("INSERT INTO scores (student_id, assignment_id, percent, blank) VALUES (?,?,?,?)",
                         [(sid, columns[k], v["percent"], v["blank"]) for k, v in row["scores"].items()])
         blocked += fill_contacts(con, sid, row)

@@ -98,8 +98,8 @@ class AppTest(unittest.TestCase):
         s = self.students()
         self.assertEqual({n: x["percent"] for n, x in s.items()}, {"Ava Testperson": "94.2", "Ben Sampleton": "87", "Carla Example": "78.5", "Dev Placeholder": "91", "Ella Mockford": "65.4", "Finn Dummyson": None})
         _, p = self.plan()
-        self.assertEqual([m["phone"] for m in p["messages"]], [A, B, C])
-        self.assertEqual(p["messages"][0]["body"], "Your child Ava Testperson has a 94.2% in Period 3 - Algebra.")
+        self.assertEqual([m["phone"] for m in p["messages"]], [C, B, A])  # by last name
+        self.assertEqual(p["messages"][2]["body"], "Your child Ava Testperson has a 94.2% in Period 3 - Algebra.")
         self.assertIn("has an 87%", p["messages"][1]["body"])
         self.assertEqual({x["name"]: x["reason"] for x in p["skipped"]}, {"Dev Placeholder": "no phone number", "Ella Mockford": "no parent", "Finn Dummyson": "no grade"})
 
@@ -288,12 +288,17 @@ class AppTest(unittest.TestCase):
         self.export(expect=400)
         self.export(sections=["S1"])
         self.assertEqual(sorted(self.students()), ["Ann Test", "Bob Test"])
-        self.assertEqual(self.one()["body"], "Your child Ann Test has a C+ (78.4%) in Period 3 - Algebra.\n\nQuiz 1 is currently at 40%\n\nTest: Big is currently at 75%\n\nEssay is currently at 0%".replace("78.4%", "78.40%"))
+        self.assertEqual(self.one()["body"], "Your child Ann Test has a C+ (78.4%) in Period 3 - Algebra.\n\nQuiz 1 is currently at 40%\nTest: Big is currently at 75%\nEssay is currently at 0%".replace("78.4%", "78.40%"))
         self.assertEqual(self.one("Bob Test")["note_text"], "")  # excused work isn't a zero
         r = self.export(quarter=3, commit=False)  # next quarter: same columns, same section, no questions
         self.assertEqual((r["reused"], r["error"], len(r["students"])), (True, None, 2))
         self.export(sections=["S1", "S2"])
         self.assertIn("has an F (50.00%)", self.one("Cy Test")["body"])
+
+    def test_sorted_by_last_name_but_shown_first_last(self):
+        self.csv('Student,Grade\n"Zed, Amy",1\n"Van Dyke, Mo",2\n"adams, Zoe",3\n"Adams, Bo",4\n')
+        self.by_hand("Al Moss Jr", "5"); self.by_hand("Cher", "6")
+        self.assertEqual(list(self.students()), ["Bo Adams", "Zoe adams", "Cher", "Al Moss Jr", "Mo Van Dyke", "Amy Zed"])
 
     def test_one_section_is_picked_automatically(self):
         self.export(rows=['"Test, Ann",1,S1,4.00,30.00,,1,99,78.40,2,A,C+'])
